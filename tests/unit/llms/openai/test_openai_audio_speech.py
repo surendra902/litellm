@@ -17,6 +17,39 @@ from litellm.llms.azure.azure import AzureChatCompletion
 from litellm.llms.openai.openai import OpenAIChatCompletion
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("voice", [None, "sample-voice"])
+@pytest.mark.parametrize("use_extra_body", [True, False])
+async def test_hosted_vllm_speech_forwards_reference_audio_and_optional_voice(
+    voice: str | None, use_extra_body: bool
+) -> None:
+    model: Final = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+    reference: Final = {"task_type": "Base", "ref_audio": "data:audio/wav;base64,AQID", "ref_text": "Reference"}
+    voice_param: Final = {"voice": voice} if voice is not None else {}
+    bodies: Final[list[dict[str, object]]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, content=b"audio", headers={"content-type": "audio/wav"})
+
+    async with AsyncOpenAI(
+        api_key="test-key",
+        base_url="http://vllm.test/v1",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    ) as client:
+        result: Final = await litellm.aspeech(
+            model=f"hosted_vllm/{model}",
+            input="Hello",
+            client=client,
+            api_base=str(client.base_url),
+            **voice_param,
+            **({"extra_body": reference} if use_extra_body else reference),
+        )
+
+    assert bodies == [{"model": model, "input": "Hello", **voice_param, **reference}]
+    assert result.content == b"audio"
+
+
 class _RecordingAudioStream(httpx.AsyncByteStream):
     def __init__(self, chunks: list[bytes], produced: list[bytes]):
         self._chunks = chunks

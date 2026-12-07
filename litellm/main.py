@@ -9677,12 +9677,18 @@ def speech(
         custom_llm_provider in litellm.openai_compatible_providers
         and custom_llm_provider not in AZURE_OPENAI_AUDIO_PROVIDERS
     ):
-        if voice is None or not (isinstance(voice, str)):
+        if not isinstance(voice, str) and not (custom_llm_provider == "hosted_vllm" and voice is None):
             raise litellm.BadRequestError(
                 message="'voice' is required to be passed as a string for OpenAI TTS",
                 model=model,
                 llm_provider=custom_llm_provider,
             )
+        if custom_llm_provider == "hosted_vllm":
+            extra_body: Final = as_str_mapping(kwargs.get("extra_body")) or {}
+            speech_fields: Final = {**extra_body, **kwargs}
+            optional_params["extra_body"] = {
+                key: speech_fields[key] for key in ("task_type", "ref_audio", "ref_text") if key in speech_fields
+            }
         api_base = (
             api_base  # for deepinfra/perplexity/anyscale/groq/friendliai we check in get_llm_provider and pass in the api base from there
             or litellm.api_base
